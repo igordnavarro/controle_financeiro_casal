@@ -538,20 +538,41 @@ function telaAjustes() {
 // =====================================================================
 const modal = () => $("#modal");
 function abrirModal(html, aoSalvar, aoAbrir) {
+  const dlg = modal();
   const form = $("#modal-form");
+  if (dlg.open) dlg.close();
   form.innerHTML = html;
   form.onsubmit = async (e) => {
     e.preventDefault();
-    const btn = e.submitter;
-    if (btn && btn.value === "cancelar") return modal().close();
-    const dados = Object.fromEntries(new FormData(form).entries());
-    const ok = await aoSalvar(dados, btn?.value, form);
-    if (ok !== false) modal().close();
+    const btn = e.submitter || document.activeElement;
+    if (btn && btn.value === "cancelar") return dlg.close();
+    try {
+      const dados = Object.fromEntries(new FormData(form).entries());
+      const ok = await aoSalvar(dados, btn?.value, form);
+      if (ok !== false) dlg.close();
+    } catch (err) {
+      console.error(err);
+      toast("Erro ao salvar: " + (err.message || err));
+    }
   };
-  modal().showModal();
-  aoAbrir?.(form);
-  const primeiro = form.querySelector("input:not([type=hidden]):not([type=checkbox]),select");
-  if (primeiro && !matchMedia("(pointer:coarse)").matches) primeiro.focus();
+  try {
+    dlg.showModal();
+  } catch (err) {
+    // navegador sem <dialog>: mostra como camada simples
+    dlg.setAttribute("open", "");
+  }
+  try { aoAbrir?.(form); } catch (err) { console.error(err); toast("Erro no formulário: " + (err.message || err)); }
+  // segurança: se a janela abriu "vazia" ou fora da tela, reposiciona; se continuar invisível, fecha e avisa
+  requestAnimationFrame(() => {
+    let r = dlg.getBoundingClientRect();
+    if (dlg.open && (r.height < 40 || r.bottom < 0 || r.top > innerHeight || r.right < 0 || r.left > innerWidth)) {
+      dlg.classList.add("modal-forcado");
+      r = dlg.getBoundingClientRect();
+      if (r.height < 40) { dlg.close(); toast("Não consegui abrir o formulário. Recarregue a página (Ctrl + Shift + R)."); }
+    }
+  });
+  const primeiro = form.querySelector("input:not([type=hidden]):not([type=checkbox]):not([type=radio]),select");
+  if (primeiro && !matchMedia("(pointer:coarse)").matches) primeiro.focus({ preventScroll: true });
 }
 const opcoes = (lista, sel) => lista.map((x) => `<option ${x === sel ? "selected" : ""}>${esc(x)}</option>`).join("");
 const valorBR = (v) => (v === null || v === undefined || v === "" ? "" : Number(v).toFixed(2).replace(".", ","));
@@ -1085,6 +1106,7 @@ document.addEventListener("change", (e) => {
   if (e.target.id === "arquivo-backup" && e.target.files[0]) { restaurarBackup(e.target.files[0]); e.target.value = ""; }
 });
 $("#modal").addEventListener("click", (e) => { if (e.target === modal()) modal().close(); });
+$("#modal").addEventListener("close", () => modal().classList.remove("modal-forcado"));
 window.addEventListener("hashchange", () => { const a = location.hash.slice(1); if (a && abaValida(a) !== S.aba) irPara(a); });
 window.addEventListener("online", renderTopo);
 window.addEventListener("offline", renderTopo);
@@ -1129,6 +1151,9 @@ function aplicarMenu(oculto) {
   if (S.aba === "graficos") setTimeout(() => S.graficos.forEach((g) => g.resize()), 50);
 }
 aplicarMenu(localStorage.getItem("fc_menu_oculto") === "1");
+
+window.addEventListener("error", (e) => { if (S.usuario && e.message) toast("Erro: " + e.message); });
+window.addEventListener("unhandledrejection", (e) => { if (S.usuario) toast("Erro: " + (e.reason?.message || e.reason)); });
 
 function mostrarErro(e) {
   const p = $("#erro-login");
