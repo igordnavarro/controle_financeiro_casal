@@ -171,6 +171,7 @@ function render() {
   const telas = { resumo: telaResumo, despesas: telaDespesas, rendas: telaRendas, graficos: telaGraficos, ajustes: telaAjustes };
   tela.innerHTML = (telas[S.aba] || telaResumo)(c);
   if (S.aba === "graficos") desenharGraficos();
+  tela.querySelectorAll(".linha-info[data-acao]").forEach((x) => { x.tabIndex = 0; x.setAttribute("role", "button"); x.closest(".linha")?.classList.add("clicavel"); });
 }
 
 // Observação: campo do formulário e linha na lista
@@ -617,52 +618,116 @@ function escolherDespesa() {
 }
 
 // ---------- Compra no cartão ----------
+const SEM_CARTAO = "__conta__"; // opção "não foi no cartão" nos formulários
+
 function formCartao(item) {
   const A = aj();
   const novoItem = !item;
   const i = item || { cartao: S.filtroCartao !== "todos" ? S.filtroCartao : A.cartoes[0], quem: "Casal", tipo: "Outros", parcelaAtual: 1, parcelaTotal: 1 };
-  const temGrupo = item?.grupo && S.cartoes.filter((x) => x.grupo === item.grupo).length > 1;
-  const html = `<h2>${novoItem ? "Compra no cartão" : "Editar compra"}</h2>
+  const grupoItens = item?.grupo ? S.cartoes.filter((x) => x.grupo === item.grupo) : [];
+  const temGrupo = grupoItens.length > 1;
+  const listaCartoes = A.cartoes.includes(i.cartao) ? A.cartoes : [...A.cartoes, i.cartao];
+  const html = `<h2>${novoItem ? "Compra no cartão" : "Editar compra no cartão"}</h2>
   <label class="campo"><span>O que foi</span><input name="descricao" required value="${esc(i.descricao || "")}" placeholder="ex.: mercado, passagem, ração" autocomplete="off"></label>
   <div class="dupla">
     <label class="campo"><span>${novoItem ? "Valor" : "Valor desta parcela"}</span><input name="valor" inputmode="decimal" required value="${valorBR(i.valor)}" placeholder="0,00"></label>
-    ${novoItem ? `<label class="campo"><span>O valor é</span><select name="modoValor"><option value="parcela">da parcela</option><option value="total">total da compra</option></select></label>` : `<label class="campo"><span>Parcela</span><input value="${i.parcelaAtual}/${i.parcelaTotal}" disabled></label>`}
+    ${novoItem ? `<label class="campo"><span>O valor é</span><select name="modoValor"><option value="parcela">da parcela</option><option value="total">total da compra</option></select></label>`
+      : `<label class="campo"><span>Cartão</span><select name="cartao">${opcoes(listaCartoes, i.cartao)}<option value="${SEM_CARTAO}">Não foi no cartão (conta/Pix)</option></select></label>`}
   </div>
-  ${novoItem ? `<div class="dupla">
-    <label class="campo"><span>Nº de parcelas</span><input name="parcelaTotal" type="number" min="1" max="72" value="1" inputmode="numeric"></label>
-    <label class="campo"><span>Parcela deste mês</span><input name="parcelaAtual" type="number" min="1" max="72" value="1" inputmode="numeric"></label>
+  <div class="dupla">
+    <label class="campo"><span>${novoItem ? "Nº de parcelas" : "Total de parcelas"}</span><input name="parcelaTotal" type="number" min="1" max="72" value="${i.parcelaTotal || 1}" inputmode="numeric"></label>
+    <label class="campo"><span>${novoItem ? "Parcela deste mês" : "Esta é a parcela nº"}</span><input name="parcelaAtual" type="number" min="1" max="72" value="${i.parcelaAtual || 1}" inputmode="numeric"></label>
   </div>
-  <p class="dica pequena">Parcelada? O app lança as próximas parcelas nos meses seguintes. Se a compra já está em andamento (ex.: parcela 3 de 10), coloque 3 em "Parcela deste mês".</p>` : ""}
-  <label class="campo"><span>Cartão</span><select name="cartao">${opcoes(A.cartoes.includes(i.cartao) ? A.cartoes : [...A.cartoes, i.cartao], i.cartao)}</select></label>
+  ${novoItem ? `<p class="dica pequena">Parcelada? O app lança as próximas parcelas nos meses seguintes. Se a compra já está em andamento (ex.: parcela 3 de 10), coloque 3 em "Parcela deste mês".</p>
+  <label class="campo"><span>Cartão</span><select name="cartao">${opcoes(listaCartoes, i.cartao)}</select></label>` : ""}
   <div class="dupla">
     <label class="campo"><span>Tipo de gasto</span><select name="tipo">${opcoes(A.tipos.includes(i.tipo) ? A.tipos : [...A.tipos, i.tipo], i.tipo)}</select></label>
     <label class="campo"><span>Quem</span><select name="quem">${opcoes(A.pessoas, i.quem)}</select></label>
   </div>
   ${campoObs(i.obs)}
-  ${temGrupo ? `<label class="check-linha"><input type="checkbox" name="todas" checked> Aplicar nas próximas parcelas também (nome, cartão, tipo, quem e valor)</label>` : ""}
+  ${temGrupo ? `<label class="check-linha"><input type="checkbox" name="todas" checked> Aplicar nas próximas parcelas também (nome, cartão, tipo, quem, valor e nº de parcelas)</label>` : ""}
+  ${!novoItem && !temGrupo ? `<label class="check-linha campo-lancar" hidden><input type="checkbox" name="lancar"> Lançar as parcelas que faltam nos meses seguintes</label>` : ""}
+  <div class="aviso-mover" hidden><p class="dica">Vai virar uma <b>despesa avulsa</b> deste mês (fora do cartão).</p>
+    <label class="campo"><span>Categoria</span><select name="categoria">${opcoes(A.categorias.map((c) => c.nome), A.categoriaFaturas)}</select></label></div>
   ${rodapeModal(!novoItem)}`;
 
   abrirModal(html, async (d, botao, form) => {
     if (botao === "excluir") return excluirCartao(item);
     if (!d.descricao.trim()) { toast("Diga o que foi a compra"); return false; }
     let valor = lerValor(form); if (valor === null) return false;
+    const total = Math.max(1, parseInt(d.parcelaTotal, 10) || 1);
+    const atual = Math.min(total, Math.max(1, parseInt(d.parcelaAtual, 10) || 1));
     const base = { descricao: d.descricao.trim(), cartao: d.cartao, tipo: d.tipo, quem: d.quem };
+    const obs = (d.obs || "").trim();
+
     if (novoItem) {
-      const total = Math.max(1, parseInt(d.parcelaTotal, 10) || 1);
-      const atual = Math.min(total, Math.max(1, parseInt(d.parcelaAtual, 10) || 1));
       if (d.modoValor === "total") valor = Math.round((valor / total) * 100) / 100;
       const grupo = total > 1 ? novoId() : null;
       const ops = [];
       for (let p = atual; p <= total; p++) {
-        ops.push({ tipo: "add", col: "cartoes", dados: { ...base, valor, obs: d.obs.trim(), mes: somaMes(S.mes, p - atual), parcelaAtual: p, parcelaTotal: total, grupo } });
+        ops.push({ tipo: "add", col: "cartoes", dados: { ...base, valor, obs, mes: somaMes(S.mes, p - atual), parcelaAtual: p, parcelaTotal: total, grupo } });
       }
-      await tentar(() => store.lote(ops), total > atual ? `Lançado em ${ops.length} meses` : "Compra lançada");
-    } else {
-      const alvo = d.todas && item.grupo ? S.cartoes.filter((x) => x.grupo === item.grupo && x.parcelaAtual >= item.parcelaAtual) : [item];
-      // a observação vale só para a parcela que está sendo editada
-      await tentar(() => store.lote(alvo.map((x) => ({ tipo: "update", col: "cartoes", id: x.id, dados: x.id === item.id ? { ...base, valor, obs: d.obs.trim() } : { ...base, valor } }))), "Compra atualizada");
+      return tentar(() => store.lote(ops), total > atual ? `Lançado em ${ops.length} meses` : "Compra lançada");
     }
-  }, ligarSugestaoTipo);
+
+    // virou despesa fora do cartão
+    if (d.cartao === SEM_CARTAO) {
+      // leva junto as parcelas dos meses seguintes da mesma compra
+      const mover = [item, ...grupoItens.filter((x) => x.mes > item.mes)];
+      const ops = [];
+      mover.forEach((x, k) => {
+        ops.push({ tipo: "delete", col: "cartoes", id: x.id });
+        ops.push({ tipo: "add", col: "despesas", dados: { mes: x.mes, descricao: base.descricao, valor, tipo: d.tipo, obs: k === 0 ? obs : (x.obs || ""), categoria: d.categoria, status: k === 0 ? "Pago" : "Pendente", recorrente: false, parcelas: total > 1 ? `${atual + k}/${total}` : "" } });
+      });
+      return tentar(() => store.lote(ops), mover.length > 1 ? `Movida para despesas (${mover.length} meses)` : "Movida para despesas avulsas");
+    }
+
+    const ops = [{ tipo: "update", col: "cartoes", id: item.id, dados: { ...base, valor, obs, parcelaAtual: atual, parcelaTotal: total } }];
+    let msg = "Compra atualizada";
+    if (temGrupo && d.todas) {
+      // refaz as parcelas seguintes de acordo com o novo nº de parcelas
+      const seguintes = grupoItens.filter((x) => x.mes > item.mes).sort((a, b) => a.mes.localeCompare(b.mes));
+      const faltam = total - atual;
+      for (let k = 1; k <= faltam; k++) {
+        const dados = { ...base, valor, mes: somaMes(item.mes, k), parcelaAtual: atual + k, parcelaTotal: total, grupo: item.grupo };
+        const existente = seguintes[k - 1];
+        if (existente) ops.push({ tipo: "update", col: "cartoes", id: existente.id, dados });
+        else ops.push({ tipo: "add", col: "cartoes", dados: { ...dados, obs: "" } });
+      }
+      seguintes.slice(Math.max(faltam, 0)).forEach((x) => ops.push({ tipo: "delete", col: "cartoes", id: x.id }));
+      grupoItens.filter((x) => x.mes < item.mes).forEach((x) => ops.push({ tipo: "update", col: "cartoes", id: x.id, dados: { parcelaTotal: total } }));
+    } else if (d.lancar && total > atual) {
+      const grupo = novoId();
+      ops[0].dados.grupo = grupo;
+      for (let k = 1; k <= total - atual; k++) {
+        ops.push({ tipo: "add", col: "cartoes", dados: { ...base, valor, obs: "", mes: somaMes(item.mes, k), parcelaAtual: atual + k, parcelaTotal: total, grupo } });
+      }
+      msg = `Atualizada e lançada em mais ${total - atual} meses`;
+    }
+    await tentar(() => store.lote(ops), msg);
+  }, (form) => {
+    ligarSugestaoTipo(form);
+    if (novoItem) return;
+    const sel = form.querySelector("[name=cartao]");
+    const pa = form.querySelector("[name=parcelaAtual]"), pt = form.querySelector("[name=parcelaTotal]");
+    const lancar = form.querySelector(".campo-lancar");
+    const atualizar = () => {
+      const fora = sel.value === SEM_CARTAO;
+      form.querySelector(".aviso-mover").hidden = !fora;
+      form.querySelectorAll("[name=quem], [name=todas]").forEach((x) => (x.closest("label").hidden = fora));
+      if (lancar) {
+        const t = parseInt(pt.value, 10) || 1, a = parseInt(pa.value, 10) || 1;
+        // só sugere lançar se não houver parcela dessa compra no mês seguinte
+        const jaTem = S.cartoes.some((x) => x.mes === somaMes(item.mes, 1) && semAcento(x.descricao) === semAcento(item.descricao));
+        lancar.hidden = fora || t <= a || jaTem;
+        if (lancar.hidden) lancar.querySelector("input").checked = false;
+        else if (t !== (item.parcelaTotal || 1)) lancar.querySelector("input").checked = true;
+      }
+    };
+    [sel, pa, pt].forEach((x) => x.addEventListener("input", atualizar));
+    sel.addEventListener("change", atualizar);
+    atualizar();
+  });
 }
 
 function excluirCartao(item) {
@@ -706,6 +771,7 @@ function formFixa(item, fixaInicial = true) {
     ? { categoria: A.categorias[0].nome, status: "Pendente", tipo: "Casa", recorrente: true }
     : { categoria: catAvulsa, status: "Pago", tipo: "Outros", recorrente: false });
   const cats = A.categorias.map((c) => c.nome);
+  const pagoCom = `<option value="${SEM_CARTAO}" selected>Conta, Pix ou boleto</option>${A.cartoes.map((c) => `<option value="${esc(c)}">Cartão ${esc(c)}</option>`).join("")}`;
   const html = `<h2>${novoItem ? "Nova despesa" : "Editar despesa"}</h2>
   <div class="segmentado" role="radiogroup" aria-label="Tipo de despesa">
     <label><input type="radio" name="frequencia" value="fixa" ${i.recorrente !== false ? "checked" : ""}><span><b>Fixa</b><small>repete todo mês</small></span></label>
@@ -720,6 +786,8 @@ function formFixa(item, fixaInicial = true) {
     <label class="campo"><span>Categoria</span><select name="categoria">${opcoes(cats.includes(i.categoria) ? cats : [...cats, i.categoria], i.categoria)}</select></label>
     <label class="campo"><span>Tipo de gasto</span><select name="tipo">${opcoes(A.tipos.includes(i.tipo) ? A.tipos : [...A.tipos, i.tipo], i.tipo)}</select></label>
   </div>
+  <label class="campo"><span>Pago com</span><select name="pagoCom">${pagoCom}</select></label>
+  <p class="dica pequena aviso-cartao" hidden>Vai virar uma <b>compra no cartão</b> (aparece na fatura deste mês).</p>
   <label class="campo campo-parcelas" ${i.recorrente === false ? "hidden" : ""}><span>Parcelas (opcional, ex.: 10/60)</span><input name="parcelas" value="${esc(i.parcelas || "")}" placeholder="—"></label>
   ${campoObs(i.obs)}
   ${rodapeModal(!novoItem)}`;
@@ -731,13 +799,27 @@ function formFixa(item, fixaInicial = true) {
     if (!d.descricao.trim()) { toast("Dê um nome à despesa"); return false; }
     const valor = lerValor(form); if (valor === null) return false;
     const dados = { descricao: d.descricao.trim(), valor, status: d.status, categoria: d.categoria, tipo: d.tipo, parcelas: d.parcelas.trim(), recorrente: d.frequencia !== "avulsa", obs: d.obs.trim() };
+    if (d.pagoCom && d.pagoCom !== SEM_CARTAO) {
+      // virou compra no cartão: sai das despesas e entra na fatura
+      const m = (d.parcelas || "").trim().match(/^(\d+)\s*\/\s*(\d+)$/);
+      const compra = { mes: item?.mes || S.mes, descricao: dados.descricao, valor, cartao: d.pagoCom, tipo: d.tipo, quem: "Casal", obs: dados.obs, parcelaAtual: m ? Number(m[1]) : 1, parcelaTotal: m ? Number(m[2]) : 1, grupo: null };
+      const ops = [{ tipo: "add", col: "cartoes", dados: compra }];
+      if (item) ops.unshift({ tipo: "delete", col: "despesas", id: item.id });
+      return tentar(() => store.lote(ops), `Lançada no cartão ${d.pagoCom}`);
+    }
     if (novoItem) await tentar(() => store.adicionar("despesas", { ...dados, mes: S.mes }), "Despesa adicionada");
     else await tentar(() => store.atualizar("despesas", item.id, dados), "Despesa atualizada");
   }, (form) => {
     ligarSugestaoTipo(form);
-    form.querySelectorAll("[name=frequencia]").forEach((r) => r.addEventListener("change", () => {
-      form.querySelector(".campo-parcelas").hidden = form.querySelector("[name=frequencia]:checked").value === "avulsa";
-    }));
+    const ajustar = () => {
+      const cartao = form.querySelector("[name=pagoCom]").value !== SEM_CARTAO;
+      form.querySelector(".aviso-cartao").hidden = !cartao;
+      form.querySelector(".segmentado").hidden = cartao;
+      form.querySelectorAll("[name=status], [name=categoria]").forEach((x) => (x.closest("label").hidden = cartao));
+      form.querySelector(".campo-parcelas").hidden = !cartao && form.querySelector("[name=frequencia]:checked").value === "avulsa";
+    };
+    form.querySelectorAll("[name=frequencia], [name=pagoCom]").forEach((r) => r.addEventListener("change", ajustar));
+    ajustar();
   });
 }
 
@@ -746,12 +828,15 @@ function formRenda(item, tipoNovo) {
   const A = aj();
   const tipo = item ? (item.tipo === "receber" ? "receber" : "salario") : tipoNovo;
   const i = item || { pessoa: tipo === "receber" ? "Casal" : A.pessoas[0], recebido: false };
-  const receber = tipo === "receber";
-  const html = `<h2>${receber ? "A receber de alguém" : "Salário / entrada"}</h2>
-  <label class="campo"><span>${receber ? "Do quê / de quem" : "Descrição"}</span><input name="descricao" required value="${esc(i.descricao || "")}" placeholder="${receber ? "ex.: combustível viagem (Sara, Joana)" : "ex.: Salário Igor"}" autocomplete="off"></label>
+  const html = `<h2>${item ? "Editar renda" : tipo === "receber" ? "A receber de alguém" : "Salário / entrada"}</h2>
+  <div class="segmentado" role="radiogroup" aria-label="Tipo de renda">
+    <label><input type="radio" name="tipoRenda" value="salario" ${tipo !== "receber" ? "checked" : ""}><span><b>Salário / entrada</b><small>renda do mês</small></span></label>
+    <label><input type="radio" name="tipoRenda" value="receber" ${tipo === "receber" ? "checked" : ""}><span><b>A receber</b><small>alguém vai te pagar</small></span></label>
+  </div>
+  <label class="campo"><span>Descrição</span><input name="descricao" required value="${esc(i.descricao || "")}" placeholder="ex.: Salário Igor, ou combustível viagem (Sara)" autocomplete="off"></label>
   <label class="campo"><span>Valor</span><input name="valor" inputmode="decimal" required value="${valorBR(i.valor)}" placeholder="0,00"></label>
-  ${receber ? `<label class="check-linha"><input type="checkbox" name="recebido" ${i.recebido ? "checked" : ""}> Já recebi</label>`
-    : `<label class="campo"><span>De quem</span><select name="pessoa">${opcoes(A.pessoas, i.pessoa)}</select></label>`}
+  <label class="campo so-salario"><span>De quem</span><select name="pessoa">${opcoes(A.pessoas, i.pessoa)}</select></label>
+  <label class="check-linha so-receber"><input type="checkbox" name="recebido" ${i.recebido && tipo === "receber" ? "checked" : ""}> Já recebi</label>
   ${campoObs(i.obs)}
   ${rodapeModal(Boolean(item))}`;
   abrirModal(html, async (d, botao, form) => {
@@ -761,11 +846,19 @@ function formRenda(item, tipoNovo) {
     }
     if (!d.descricao.trim()) { toast("Preencha a descrição"); return false; }
     const valor = lerValor(form); if (valor === null) return false;
-    const dados = receber
+    const dados = d.tipoRenda === "receber"
       ? { tipo: "receber", descricao: d.descricao.trim(), valor, obs: (d.obs || "").trim(), recebido: Boolean(d.recebido), pessoa: "Casal" }
       : { tipo: "salario", descricao: d.descricao.trim(), valor, pessoa: d.pessoa, recebido: true, obs: (d.obs || "").trim() };
     if (item) await tentar(() => store.atualizar("rendas", item.id, dados), "Atualizado");
     else await tentar(() => store.adicionar("rendas", { ...dados, mes: S.mes }), "Adicionado");
+  }, (form) => {
+    const ajustar = () => {
+      const rec = form.querySelector("[name=tipoRenda]:checked").value === "receber";
+      form.querySelector(".so-salario").hidden = rec;
+      form.querySelector(".so-receber").hidden = !rec;
+    };
+    form.querySelectorAll("[name=tipoRenda]").forEach((r) => r.addEventListener("change", ajustar));
+    ajustar();
   });
 }
 
@@ -883,7 +976,9 @@ function mudarMes(novo) {
 const ciclo = { Pendente: "Pago", Pago: "Reservado", Reservado: "Pendente" };
 
 document.addEventListener("click", async (e) => {
-  const el = e.target.closest("[data-acao]");
+  let el = e.target.closest("[data-acao]");
+  // tocar em qualquer parte da linha (valor, espaço vazio) abre a edição
+  if (!el) el = e.target.closest(".linha")?.querySelector(".linha-info[data-acao]");
   if (!el || el.closest("#modal-form")) return;
   const { acao, id } = el.dataset;
   const c = () => calcMes(S.mes);
@@ -974,6 +1069,7 @@ document.addEventListener("click", async (e) => {
 });
 
 document.addEventListener("keydown", (e) => {
+  if ((e.key === "Enter" || e.key === " ") && e.target.matches?.(".linha-info[data-acao]")) { e.preventDefault(); e.target.click(); return; }
   if (e.key === "Enter" && e.target.id?.startsWith("add-")) {
     e.preventDefault();
     document.querySelector(`[data-acao="add-lista"][data-lista="${e.target.id.slice(4)}"]`)?.click();
